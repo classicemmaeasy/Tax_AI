@@ -1,11 +1,19 @@
+import os
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
-DATABASE_URL = "postgresql+asyncpg://postgres:1234@localhost/receipt_db"
+# 1. Get the URL from Render, or fallback to local
+raw_url = os.getenv("DATABASE_URL", "postgresql+asyncpg://postgres:1234@localhost/receipt_db")
+
+# 2. Render provides "postgres://", but asyncpg needs "postgresql+asyncpg://"
+if raw_url.startswith("postgres://"):
+    raw_url = raw_url.replace("postgres://", "postgresql+asyncpg://", 1)
+
+DATABASE_URL = raw_url
 
 engine = create_async_engine(
     DATABASE_URL,
-    echo=True,  # turn off in production
+    echo=False,  # Turned off so it doesn't spam Render logs
 )
 
 AsyncSessionLocal = sessionmaker(
