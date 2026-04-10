@@ -155,20 +155,11 @@ Choose ONLY ONE category that best represents the items on the receipt from this
         if not extracted or not extracted.is_receipt:
             return {"error": "Not a receipt", "message": "This is not a valid receipt."}
 
-        # Convert Pydantic to dict for the validation helper
+        # Convert Pydantic to dict
         extracted_dict = extracted.model_dump()
 
         # Normalize category
         extracted_dict["category"] = normalize_category(extracted_dict.get("category"))
-
-        # Validation check from my helpers function
-        validation = validate_receipt_data(extracted_dict)
-        if not validation["is_valid"]:
-            return {
-                "error": "Invalid receipt data",
-                "message": validation.get("message", "Validation failed"),
-                # "data": extracted_dict
-            }
 
         return extracted_dict
 
@@ -272,6 +263,13 @@ async def extract_text(files: List[UploadFile] = File(...)):
                 "status": "flagged",
                 "message": result
             })
+        elif isinstance(result, dict) and "error" in result:
+            # Catch OpenAI fatal errors (like 'Not a receipt') early
+            final_results.append({
+                "filename": file.filename,
+                "status": "invalid",
+                "message": result.get("message", result.get("error"))
+            })
         else:
             # Run validation here
             validation = validate_receipt_data(result)
@@ -342,6 +340,10 @@ async def upload_receipt(files: List[UploadFile] = File(...)):
 
             if isinstance(result, str) and result.startswith("FLAGGED"):
                 final_results.append({"filename": file.filename, "status": "flagged", "message": result})
+                continue
+            
+            if isinstance(result, dict) and "error" in result:
+                final_results.append({"filename": file.filename, "status": "invalid", "message": result.get("message", result.get("error"))})
                 continue
 
             validation = validate_receipt_data(result)

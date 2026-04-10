@@ -155,10 +155,6 @@
           class="px-6 py-3 bg-gray-600 text-white rounded-lg font-semibold hover:bg-gray-700 transition">
           Upload More
         </button>
-        <button onclick="downloadResults()"
-          class="px-6 py-3 bg-green-600 text-white rounded-lg font-semibold hover:bg-green-700 transition">
-          Download Results
-        </button>
       </div>
     </div>
   </section>
@@ -682,8 +678,22 @@
         loadReceiptsTable(); // Refresh the saved receipts list!
         loadSummary(); // Refresh the summary cards!
       } catch (error) {
-        alert("Error uploading files: " + error.message);
         document.getElementById("progressContainer").classList.add("hidden");
+        document.getElementById("ocrSpinner").classList.add("hidden");
+
+        const errorMsg = error.response?.data?.detail || error.message;
+        const resultsContainer = document.getElementById("resultsContainer");
+        
+        resultsContainer.innerHTML = `
+          <div class="bg-red-50 border-l-4 border-red-500 p-4 rounded-md shadow-sm mb-6 flex items-start gap-4">
+            <div class="text-2xl pt-1">⚠️</div>
+            <div>
+              <h3 class="text-red-800 font-bold text-lg">Upload Failed</h3>
+              <p class="text-red-600 mt-1">${errorMsg}</p>
+            </div>
+          </div>
+        `;
+        document.getElementById("resultsSection").classList.remove("hidden");
       }
     }
 
@@ -692,32 +702,35 @@
       resultsContainer.innerHTML = "";
 
       data.results.forEach((result, index) => {
-        // 1. Extract the text to display.
-        // If it's a 'valid' OCR, stringify the JSON data.
-        // If it's 'flagged' or 'invalid', show the message/error.
-        let displayContent = "";
-
-        if (result.status === "valid" || result.status === "invalid") {
-          displayContent = JSON.stringify(result.data, null, 2);
-        } else {
-          displayContent = result.message || "Unknown error";
-        }
-
         const resultCard = document.createElement("div");
-        resultCard.className =
-          "bg-white rounded-lg shadow-md p-6 border-l-4 " +
-          (result.status === "valid" ? "border-green-600" : "border-red-600");
 
-        resultCard.innerHTML = `
-            <h4 class="text-lg font-semibold text-gray-900 mb-4">📄 ${result.filename}</h4>
-            <div class="bg-gray-50 p-4 rounded-lg mb-4 max-h-64 overflow-y-auto">
-                <pre class="text-gray-700 text-sm font-mono">${displayContent}</pre>
-            </div>
-            <button onclick="copyToClipboard(\`${displayContent.replace(/`/g, "\\`").replace(/\$/g, "\\$")}\`)" 
-                class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-sm">
-                Copy JSON
-            </button>
-        `;
+        if (result.status === "valid") {
+          const displayContent = JSON.stringify(result.data, null, 2);
+          resultCard.className = "bg-white rounded-lg shadow-md p-6 border-l-4 border-green-600";
+          resultCard.innerHTML = `
+              <h4 class="text-lg font-semibold text-gray-900 mb-4">📄 ${result.filename}</h4>
+              <div class="bg-gray-50 p-4 rounded-lg mb-4 max-h-64 overflow-y-auto">
+                  <pre class="text-gray-700 text-sm font-mono">${displayContent}</pre>
+              </div>
+              <button onclick="copyToClipboard(\`${displayContent.replace(/`/g, "\\`").replace(/\$/g, "\\$")}\`)" 
+                  class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-sm">
+                  Copy JSON
+              </button>
+          `;
+        } else {
+          // Render as a Danger Alert instead of payload
+          // Pulls message from either 'flagged' (result.message) or 'invalid' (result.validation.message)
+          const errorMsg = result.message || (result.validation && result.validation.message) || "Unknown error occurred.";
+          
+          resultCard.className = "bg-red-50 border border-red-200 border-l-4 border-l-red-500 p-4 rounded-lg flex items-start gap-4 mb-4 shadow-sm";
+          resultCard.innerHTML = `
+              <div class="text-2xl pt-1">🛑</div>
+              <div>
+                  <h4 class="font-bold text-red-800 text-lg">Rejected: ${result.filename}</h4>
+                  <p class="text-red-600 mt-1 font-medium">${errorMsg}</p>
+              </div>
+          `;
+        }
         resultsContainer.appendChild(resultCard);
       });
 
