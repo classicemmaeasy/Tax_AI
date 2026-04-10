@@ -33,8 +33,10 @@ from sqlalchemy import select, and_, func, text
 from sqlalchemy.orm import selectinload
 from fastapi import HTTPException
 
-from database.database import AsyncSessionLocal
+from database.database import AsyncSessionLocal, engine
 from database.model import Receipt, Category
+from database.base import Base
+from contextlib import asynccontextmanager
 
 
 async def get_or_create_category(name: str, session) -> int: # this is used to get or create a category                             
@@ -63,7 +65,14 @@ TEMP_DIR = "temp"
 if not os.path.exists(TEMP_DIR):
     os.makedirs(TEMP_DIR)
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Auto-initialize database tables when the app starts
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield
+
+app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
