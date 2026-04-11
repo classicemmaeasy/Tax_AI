@@ -49,15 +49,29 @@ async def get_or_create_category(name: str, session) -> int: # this is used to g
     return category.id
  
 
-# Load API key
+# ==========================================
+# OPENAI SETUP (Commented Out per request)
+# ==========================================
+# load_dotenv()
+# OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+# client = AsyncOpenAI(api_key=OPENAI_API_KEY)
+# semaphore = asyncio.Semaphore(5)
+
+# ==========================================
+# GEMINI SETUP (Gemini 2.5 Pro)
+# ==========================================
+import google.generativeai as genai
+import PIL.Image
+
 load_dotenv()
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+if GEMINI_API_KEY:
+    genai.configure(api_key=GEMINI_API_KEY)
 
-# Initialize OpenAI async client
-client = AsyncOpenAI(api_key=OPENAI_API_KEY)
+# Using gemini-2.5-pro model
+gemini_model = genai.GenerativeModel('gemini-2.5-pro')
 
-
-# Limit concurrent OpenAI requests which helps to control the rate of requests to the OpenAI API    
+# Limit concurrent Gemini requests
 semaphore = asyncio.Semaphore(5)
 
 
@@ -90,79 +104,133 @@ async def save_upload_file(upload_file: UploadFile, destination: str):
 
 
 # -----------------------------
-# OCR function using GPT-4o-mini
+# OCR function using OpenAI (Commented Out)
 # -----------------------------
-async def gpt4o_ocr(file_path: str) -> dict:
+# async def gpt4o_ocr(file_path: str) -> dict:
+#     try:
+#         async with aiofiles.open(file_path, "rb") as f:
+#             file_bytes = await f.read()
+#             base64_image = base64.b64encode(file_bytes).decode("utf-8")  
+# 
+#         async with semaphore:
+#             response = await client.beta.chat.completions.parse(
+#                 model="gpt-4o-mini",
+#                 messages=[
+#                     {
+#                         "role": "system",
+#                         "content": "You are a receipt extraction system. You must extract data according to the schema. If the input is not a receipt, set is_receipt to false."
+#                     },
+#                     {
+#                         "role": "user",
+#                         "content": [
+#                             {
+#                                 "type": "text",
+#                                 "text": """
+# Extract structured data from this receipt.
+# 
+# Rules:
+# - If a field is missing, return null.
+# - Date MUST be in YYYY-MM-DD format.
+# - Currency MUST be one of: NGN, USD, GBP, EUR.
+# - Based on the items on the receipt, suggest a CRA/IRS-aligned tax category.
+# ...
+# """
+#                             },
+#                             {
+#                                 "type": "image_url",
+#                                 "image_url": {
+#                                     "url": f"data:image/jpeg;base64,{base64_image}"
+#                                 }
+#                             }
+#                         ],
+#                     }
+#                 ],
+#                 response_format=ReceiptData,
+#             )
+# 
+#         extracted = response.choices[0].message.parsed
+#         
+#         if not extracted or not extracted.is_receipt:
+#             return {"error": "Not a receipt", "message": "This is not a valid receipt."}
+# 
+#         extracted_dict = extracted.model_dump()
+#         extracted_dict["category"] = normalize_category(extracted_dict.get("category"))
+#         return extracted_dict
+# 
+#     except Exception as e:
+#         return {"error": str(e)}
+
+# -----------------------------
+# OCR function using Gemini 2.5 Pro
+# -----------------------------
+async def gemini_ocr(file_path: str) -> dict:
     try:
-        async with aiofiles.open(file_path, "rb") as f:
-            file_bytes = await f.read()
-            base64_image = base64.b64encode(file_bytes).decode("utf-8")  
+        # Load image via Pillow for generativeai
+        img = PIL.Image.open(file_path)
+
+        prompt = """
+        Extract structured data from this receipt.
+        
+        Rules:
+        - If a field is missing, return null.
+        - Date MUST be in YYYY-MM-DD format.
+        - Currency MUST be one of: NGN, USD, GBP, EUR.
+        - Based on the items on the receipt, suggest a CRA/IRS-aligned tax category.
+        
+        Categorization Rules:
+        Choose ONLY ONE category that best represents the items on the receipt from this list:
+        - Office Supplies
+        - Travel
+        - Meals & Entertainment
+        - Utilities
+        - Rent
+        - Food
+        - Software & Subscriptions
+        - Transportation
+        - Healthcare
+        - Groceries
+        - Miscellaneous
+        
+        - If unsure → return "Miscellaneous"
+        - If the image is NOT a receipt, set "is_receipt": false.
+        
+        CRITICAL: Replace your response strictly with a valid JSON matching this schema:
+        {
+          "is_receipt": bool,
+          "filename": string | null,
+          "merchant_name": string | null,
+          "transaction_date": string | null,
+          "subtotal": float | null,
+          "tax": float | null,
+          "total": float | null,
+          "currency": string | null,
+          "category": string | null,
+          "notes": string | null
+        }
+        Do not output any markdown code blocks. Just the raw JSON.
+        """
 
         async with semaphore:
-            response = await client.beta.chat.completions.parse(
-                model="gpt-4o-mini",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a receipt extraction system. You must extract data according to the schema. If the input is not a receipt, set is_receipt to false."
-                    },
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": """
-Extract structured data from this receipt.
-
-Rules:
-- If a field is missing, return null.
-- Date MUST be in YYYY-MM-DD format.
-- Currency MUST be one of: NGN, USD, GBP, EUR.
-- Based on the items on the receipt, suggest a CRA/IRS-aligned tax category.
-Categorization Rules:
-Choose ONLY ONE category that best represents the items on the receipt from this list:
-
-- Office Supplies
-- Travel
-- Meals & Entertainment
-- Utilities
-- Rent
-- Food
-- Software & Subscriptions
-- Transportation
-- Healthcare
-- Groceries
-- Miscellaneous
-
-- If unsure → return "Miscellaneous"
-- If the image is NOT a receipt, set "is_receipt": false.
-"""
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {
-                                    "url": f"data:image/jpeg;base64,{base64_image}"
-                                }
-                            }
-                        ],
-                    }
-                ],
-                response_format=ReceiptData,
+            # Generate content using Gemini
+            response = await gemini_model.generate_content_async(
+                [prompt, img],
+                generation_config=genai.GenerationConfig(
+                    response_mime_type="application/json"
+                )
             )
 
-        extracted = response.choices[0].message.parsed
-        
-        if not extracted or not extracted.is_receipt:
-            return {"error": "Not a receipt", "message": "This is not a valid receipt."}
+        extracted_dict = json.loads(response.text)
 
-        # Convert Pydantic to dict
-        extracted_dict = extracted.model_dump()
+        if not extracted_dict.get("is_receipt", True):
+            return {"error": "Not a receipt", "message": "This is not a valid receipt."}
 
         # Normalize category
         extracted_dict["category"] = normalize_category(extracted_dict.get("category"))
 
         return extracted_dict
 
+    except json.JSONDecodeError as e:
+        return {"error": f"Failed to parse Gemini JSON: {str(e)}"}
     except Exception as e:
         return {"error": str(e)}
 
@@ -241,7 +309,7 @@ async def extract_text(files: List[UploadFile] = File(...)):
             # Run OCR (limited by semaphore inside OCR function)
             ocr_tasks.append(
                 asyncio.create_task(
-                    gpt4o_ocr(temp_path)
+                    gemini_ocr(temp_path)
                 )
             )
 
@@ -327,7 +395,7 @@ async def upload_receipt(files: List[UploadFile] = File(...)):
                 reason = "Receipt already exists (content)" if existing.file_hash == file_hash else "Receipt already exists (filename)"
                 ocr_tasks.append(asyncio.create_task(asyncio.sleep(0, result=f"FLAGGED: {reason}")))
             else:
-                ocr_tasks.append(asyncio.create_task(gpt4o_ocr(temp_path)))
+                ocr_tasks.append(asyncio.create_task(gemini_ocr(temp_path)))
 
     # 3. Run OCR concurrently
     results_texts = await asyncio.gather(*ocr_tasks)
