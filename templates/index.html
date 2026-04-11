@@ -705,7 +705,7 @@
         const resultCard = document.createElement("div");
 
         if (result.status === "valid") {
-          const displayContent = JSON.stringify(result.data, null, 2);
+          const displayContent = JSON.stringify(result.data, null, 2) || "";
           resultCard.className = "bg-white rounded-lg shadow-md p-6 border-l-4 border-green-600";
           resultCard.innerHTML = `
               <h4 class="text-lg font-semibold text-gray-900 mb-4">📄 ${result.filename}</h4>
