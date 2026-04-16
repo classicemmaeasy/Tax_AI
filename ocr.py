@@ -18,6 +18,7 @@ import io
 import aiofiles
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
+from groq import AsyncGroq
 from database.schemas import ReceiptData
 
 from helpers import calculate_file_hash, validate_receipt_data, normalize_category, get_deductible_percentage, get_turbotax_category, normalize_date
@@ -58,20 +59,30 @@ async def get_or_create_category(name: str, session) -> int: # this is used to g
 # semaphore = asyncio.Semaphore(5)
 
 # ==========================================
-# GEMINI SETUP (Gemini 2.5 Pro)
+# GEMINI SETUP (Commented Out)
 # ==========================================
-import google.generativeai as genai
-import PIL.Image
+# import google.generativeai as genai
+# import PIL.Image
+# 
+# load_dotenv()
+# GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+# if GEMINI_API_KEY:
+#     print(f"DEBUG: Gemini API Key found (starts with {GEMINI_API_KEY[:4]}...)")
+#     genai.configure(api_key=GEMINI_API_KEY)
+# else:
+#     print("DEBUG: Gemini API Key NOT FOUND in environment!")
+# 
+# # Using gemini-2.0-flash (Verified in list_models.py)
+# gemini_model = genai.GenerativeModel('gemini-2.0-flash')
 
+# ==========================================
+# GROQ SETUP (Llama 3.2 Vision)
+# ==========================================
 load_dotenv()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+groq_client = AsyncGroq(api_key=GROQ_API_KEY)
 
-# Using gemini-2.5-pro model
-gemini_model = genai.GenerativeModel('gemini-2.5-pro')
-
-# Limit concurrent Gemini requests
+# Limit concurrent requests
 semaphore = asyncio.Semaphore(5)
 
 
@@ -161,12 +172,47 @@ async def save_upload_file(upload_file: UploadFile, destination: str):
 #         return {"error": str(e)}
 
 # -----------------------------
-# OCR function using Gemini 2.5 Pro
+# OCR function using Gemini (Commented Out)
 # -----------------------------
-async def gemini_ocr(file_path: str) -> dict:
+# async def gemini_ocr(file_path: str) -> dict:
+#     img = None
+#     try:
+#         # Load image via Pillow for generativeai
+#         img = PIL.Image.open(file_path)
+# 
+#         prompt = """ ... """
+# 
+#         async with semaphore:
+#             # Generate content using Gemini
+#             response = await gemini_model.generate_content_async(
+#                 [prompt, img],
+#                 generation_config=genai.GenerationConfig(
+#                     response_mime_type="application/json"
+#                 )
+#             )
+# 
+#         # Close image immediately after Gemini is done
+#         if img:
+#             img.close()
+# 
+#         extracted_dict = json.loads(response.text)
+#         ...
+#         return extracted_dict
+# 
+#     except Exception as e:
+#         return {"error": str(e)}
+#     finally:
+#         if img:
+#             img.close()
+
+# -----------------------------
+# OCR function using Groq Llama 3.2 Vision
+# -----------------------------
+async def groq_ocr(file_path: str) -> dict:
     try:
-        # Load image via Pillow for generativeai
-        img = PIL.Image.open(file_path)
+        async with aiofiles.open(file_path, "rb") as f:
+            file_bytes = await f.read()
+            base64_image = base64.b64encode(file_bytes).decode("utf-8")
 
         prompt = """
         Extract structured data from this receipt.
@@ -194,7 +240,7 @@ async def gemini_ocr(file_path: str) -> dict:
         - If unsure → return "Miscellaneous"
         - If the image is NOT a receipt, set "is_receipt": false.
         
-        CRITICAL: Replace your response strictly with a valid JSON matching this schema:
+        Output MUST be MUST BE ONLY RAW JSON matching this schema:
         {
           "is_receipt": bool,
           "filename": string | null,
@@ -207,19 +253,30 @@ async def gemini_ocr(file_path: str) -> dict:
           "category": string | null,
           "notes": string | null
         }
-        Do not output any markdown code blocks. Just the raw JSON.
         """
 
         async with semaphore:
-            # Generate content using Gemini
-            response = await gemini_model.generate_content_async(
-                [prompt, img],
-                generation_config=genai.GenerationConfig(
-                    response_mime_type="application/json"
-                )
+            response = await groq_client.chat.completions.create(
+                model="meta-llama/llama-4-scout-17b-16e-instruct",
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": f"data:image/jpeg;base64,{base64_image}"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.0
             )
 
-        extracted_dict = json.loads(response.text)
+        extracted_dict = json.loads(response.choices[0].message.content)
 
         if not extracted_dict.get("is_receipt", True):
             return {"error": "Not a receipt", "message": "This is not a valid receipt."}
@@ -229,8 +286,6 @@ async def gemini_ocr(file_path: str) -> dict:
 
         return extracted_dict
 
-    except json.JSONDecodeError as e:
-        return {"error": f"Failed to parse Gemini JSON: {str(e)}"}
     except Exception as e:
         return {"error": str(e)}
 
@@ -309,7 +364,7 @@ async def extract_text(files: List[UploadFile] = File(...)):
             # Run OCR (limited by semaphore inside OCR function)
             ocr_tasks.append(
                 asyncio.create_task(
-                    gemini_ocr(temp_path)
+                    groq_ocr(temp_path)
                 )
             )
 
@@ -395,7 +450,7 @@ async def upload_receipt(files: List[UploadFile] = File(...)):
                 reason = "Receipt already exists (content)" if existing.file_hash == file_hash else "Receipt already exists (filename)"
                 ocr_tasks.append(asyncio.create_task(asyncio.sleep(0, result=f"FLAGGED: {reason}")))
             else:
-                ocr_tasks.append(asyncio.create_task(gemini_ocr(temp_path)))
+                ocr_tasks.append(asyncio.create_task(groq_ocr(temp_path)))
 
     # 3. Run OCR concurrently
     results_texts = await asyncio.gather(*ocr_tasks)
