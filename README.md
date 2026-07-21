@@ -1,5 +1,6 @@
 # ReceiptOCR
 
+This is an AI-powered receipt management and tax preparation assistant
 A FastAPI service that extracts structured data from receipt images using GPT-4o-mini's vision API. Upload one or several receipt photos, get back clean JSON — merchant, date, totals, currency, and a suggested tax category.
 
 ---
