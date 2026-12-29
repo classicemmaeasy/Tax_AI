@@ -29,6 +29,8 @@ EasyOCR was also tested briefly and had similar issues on cluttered or slightly 
 
 ---
 
+
+
 ## What it does
 
 Traditional OCR pipelines output raw text and leave you to parse it. This service skips that entirely. The image goes straight to GPT-4o-mini with a structured output schema, so you always get typed, validated JSON back instead of a string you have to clean up yourself.
